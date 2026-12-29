@@ -725,3 +725,22 @@ def test_escape_in_function_name():
     function, = parse_component_value_list('\\dddf()')
     assert function.type == 'function'
     assert function.name == '\udddf'
+
+
+@pytest.mark.parametrize('source', [
+    '(' * 5000 + 'a' + ')' * 5000,
+    '[' * 5000 + 'a' + ']' * 5000,
+    '{' * 5000 + 'a' + '}' * 5000,
+    'f(' * 5000 + 'a' + ')' * 5000,
+])
+def test_serialize_deeply_nested(source):
+    # The tokenizer accepts arbitrarily deep nesting iteratively, so
+    # serialization must not hit the recursion limit either.
+    nodes = parse_component_value_list(source)
+    assert serialize(nodes) == source
+    assert nodes[0].serialize() == source
+
+
+def test_serialize_deeply_nested_stylesheet():
+    source = 'a{' * 5000 + 'color:red' + '}' * 5000
+    assert serialize(parse_stylesheet(source)) == source

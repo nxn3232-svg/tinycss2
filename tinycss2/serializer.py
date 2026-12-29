@@ -108,21 +108,119 @@ def _serialize_to(nodes, write):
     White chunks as a string by calling the provided :obj:`write` callback.
 
     """
-    bad_pairs = BAD_PAIRS
-    previous_type = None
-    for node in nodes:
-        serialization_type = (node.type if node.type != 'literal'
-                              else node.value)
-        if (previous_type, serialization_type) in bad_pairs:
-            write('/**/')
-        elif previous_type == '\\' and not (
-                serialization_type == 'whitespace' and
-                node.value.startswith('\n')):
-            write('\n')
-        node._serialize_to(write)
-        if serialization_type == 'declaration':
-            write(';')
-        previous_type = serialization_type
+    _serialize_actions([['nodes', iter(nodes), None]], write)
+
+
+def _serialize_node_to(node, write):
+    """Serialize a single node to CSS syntax, like :func:`_serialize_to`
+    but without the separators added between nodes in a list.
+
+    """
+    _serialize_actions([['node', node, None]], write)
+
+
+def _serialize_actions(stack, write):
+    # The tokenizer builds arbitrarily deeply nested blocks and functions
+    # iteratively, so serialization must not recurse either: a few hundred
+    # nested blocks in otherwise tiny input used to raise RecursionError.
+    # Each stack frame is [kind, payload, previous_type], where kind is
+    # 'nodes' (an iterator of nodes), 'node' (a single node), 'write'
+    # (a literal chunk) or 'function-close' (a function node whose closing
+    # parenthesis may be suppressed by an eof-in-string error).
+    # Whether a function's closing parenthesis is suppressed depends on
+    # the last argument of the innermost nested function, so cache it per
+    # node: walking that chain for every enclosing function would make
+    # serializing deeply nested functions quadratic.
+    function_close_cache = {}
+    while stack:
+        frame = stack[-1]
+        kind, payload = frame[0], frame[1]
+        if kind == 'write':
+            stack.pop()
+            write(payload)
+        elif kind == 'function-close':
+            stack.pop()
+            chain = []
+            function = payload
+            while True:
+                cached = function_close_cache.get(id(function))
+                if cached is not None:
+                    suppress = cached[1]
+                    break
+                if function.type != 'function' or not function.arguments:
+                    suppress = False
+                    break
+                chain.append(function)
+                last = function.arguments[-1]
+                if last.type == 'error' and last.kind == 'eof-in-string':
+                    suppress = True
+                    break
+                function = last
+            for node in chain:
+                function_close_cache[id(node)] = (node, suppress)
+            if not suppress:
+                write(')')
+        elif kind == 'nodes':
+            try:
+                node = next(payload)
+            except StopIteration:
+                stack.pop()
+                continue
+            serialization_type = (node.type if node.type != 'literal'
+                                  else node.value)
+            if (frame[2], serialization_type) in BAD_PAIRS:
+                write('/**/')
+            elif frame[2] == '\\' and not (
+                    serialization_type == 'whitespace' and
+                    node.value.startswith('\n')):
+                write('\n')
+            frame[2] = serialization_type
+            if serialization_type == 'declaration':
+                stack.append(['write', ';', None])
+            stack.append(['node', node, None])
+        else:  # 'node'
+            stack.pop()
+            node = payload
+            if node.type == '() block':
+                stack.append(['write', ')', None])
+                stack.append(['nodes', iter(node.content), None])
+                write('(')
+            elif node.type == '[] block':
+                stack.append(['write', ']', None])
+                stack.append(['nodes', iter(node.content), None])
+                write('[')
+            elif node.type == '{} block':
+                stack.append(['write', '}', None])
+                stack.append(['nodes', iter(node.content), None])
+                write('{')
+            elif node.type == 'function':
+                stack.append(['function-close', node, None])
+                stack.append(['nodes', iter(node.arguments), None])
+                write(serialize_identifier(node.name))
+                write('(')
+            elif node.type == 'declaration':
+                if node.important:
+                    stack.append(['write', '!important', None])
+                stack.append(['nodes', iter(node.value), None])
+                write(serialize_identifier(node.name))
+                write(':')
+            elif node.type == 'qualified-rule':
+                stack.append(['write', '}', None])
+                stack.append(['nodes', iter(node.content), None])
+                stack.append(['write', '{', None])
+                stack.append(['nodes', iter(node.prelude), None])
+            elif node.type == 'at-rule':
+                if node.content is None:
+                    stack.append(['write', ';', None])
+                else:
+                    stack.append(['write', '}', None])
+                    stack.append(['nodes', iter(node.content), None])
+                    stack.append(['write', '{', None])
+                stack.append(['nodes', iter(node.prelude), None])
+                write('@')
+                write(serialize_identifier(node.at_keyword))
+            else:
+                node._serialize_to(write)
 
 
 BAD_PAIRS = set(

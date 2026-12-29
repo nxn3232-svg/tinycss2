@@ -7,7 +7,8 @@ Data structures for the CSS abstract syntax tree.
 
 from webencodings import ascii_lower
 
-from .serializer import _serialize_to, serialize_identifier, serialize_name
+from .serializer import (
+    _serialize_node_to, serialize_identifier, serialize_name)
 
 
 class Node:
@@ -60,7 +61,7 @@ class Node:
     def serialize(self):
         """Serialize this node to CSS syntax and return a Unicode string."""
         chunks = []
-        self._serialize_to(chunks.append)
+        _serialize_node_to(self, chunks.append)
         return ''.join(chunks)
 
     def _serialize_to(self, write):
@@ -599,9 +600,7 @@ class ParenthesesBlock(Node):
         self.content = content
 
     def _serialize_to(self, write):
-        write('(')
-        _serialize_to(self.content, write)
-        write(')')
+        _serialize_node_to(self, write)
 
 
 class SquareBracketsBlock(Node):
@@ -628,9 +627,7 @@ class SquareBracketsBlock(Node):
         self.content = content
 
     def _serialize_to(self, write):
-        write('[')
-        _serialize_to(self.content, write)
-        write(']')
+        _serialize_node_to(self, write)
 
 
 class CurlyBracketsBlock(Node):
@@ -657,9 +654,7 @@ class CurlyBracketsBlock(Node):
         self.content = content
 
     def _serialize_to(self, write):
-        write('{')
-        _serialize_to(self.content, write)
-        write('}')
+        _serialize_node_to(self, write)
 
 
 class FunctionBlock(Node):
@@ -703,18 +698,7 @@ class FunctionBlock(Node):
         self.arguments = arguments
 
     def _serialize_to(self, write):
-        write(serialize_identifier(self.name))
-        write('(')
-        _serialize_to(self.arguments, write)
-        function = self
-        while isinstance(function, FunctionBlock) and function.arguments:
-            eof_in_string = (
-                isinstance(function.arguments[-1], ParseError) and
-                function.arguments[-1].kind == 'eof-in-string')
-            if eof_in_string:
-                return
-            function = function.arguments[-1]
-        write(')')
+        _serialize_node_to(self, write)
 
 
 class Declaration(Node):
@@ -767,11 +751,7 @@ class Declaration(Node):
         self.important = important
 
     def _serialize_to(self, write):
-        write(serialize_identifier(self.name))
-        write(':')
-        _serialize_to(self.value, write)
-        if self.important:
-            write('!important')
+        _serialize_node_to(self, write)
 
 
 class QualifiedRule(Node):
@@ -811,10 +791,7 @@ class QualifiedRule(Node):
         self.content = content
 
     def _serialize_to(self, write):
-        _serialize_to(self.prelude, write)
-        write('{')
-        _serialize_to(self.content, write)
-        write('}')
+        _serialize_node_to(self, write)
 
 
 class AtRule(Node):
@@ -875,12 +852,4 @@ class AtRule(Node):
         self.content = content
 
     def _serialize_to(self, write):
-        write('@')
-        write(serialize_identifier(self.at_keyword))
-        _serialize_to(self.prelude, write)
-        if self.content is None:
-            write(';')
-        else:
-            write('{')
-            _serialize_to(self.content, write)
-            write('}')
+        _serialize_node_to(self, write)
